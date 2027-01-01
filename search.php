@@ -11,15 +11,20 @@ $query = "";
 $results = [];
 $title = "En Çok Arananlar"; 
 
-if (isset($_GET['q']) && !empty(trim($_GET['q']))) {
+if (isset($_GET['q']) && is_string($_GET['q']) && trim($_GET['q']) !== '') {
     $query = trim($_GET['q']);
-    $title = "Arama Sonuçları: " . htmlspecialchars($query);
-    
-    $data = makeApiRequest('/search/multi', ['query' => $query]);
-    $results = $data['results'];
-} else {
-    $data = makeApiRequest('/trending/all/week');
-    $results = $data['results'];
+    $title = "Arama Sonuçları: " . $query;
+}
+
+try {
+    $data = $query !== ''
+        ? makeApiRequest('/search/multi', ['query' => $query])
+        : makeApiRequest('/trending/all/week');
+    $results = $data['results'] ?? [];
+    $apiError = false;
+} catch (RuntimeException $e) {
+    error_log('Search page TMDB request failed: ' . $e->getMessage());
+    $apiError = true;
 }
 ?>
 
@@ -137,8 +142,11 @@ if (isset($_GET['q']) && !empty(trim($_GET['q']))) {
     </div>
     
     <div class="user-menu">
-        <span>👤 <?= $_SESSION['username'] ?></span>
-        <a href="index.php?logout=1" style="color:#e50914; margin-left:15px; font-weight:bold;">Çıkış</a>
+        <span>👤 <?= e($_SESSION['username']) ?></span>
+        <form method="post" style="display:inline; margin-left:15px;">
+            <input type="hidden" name="csrf_token" value="<?= e(csrfToken()) ?>">
+            <button type="submit" name="logout" formaction="index.php" style="color:#e50914; font-weight:bold; background:none; border:0; cursor:pointer;">Çıkış</button>
+        </form>
     </div>
 
     <div class="mobile-overlay" id="overlay" onclick="toggleMenu()"></div>
@@ -147,7 +155,7 @@ if (isset($_GET['q']) && !empty(trim($_GET['q']))) {
         <span class="close-btn" onclick="toggleMenu()">×</span>
         
         <div class="user-info-mobile">
-            <p>👤 <?= $_SESSION['username'] ?></p>
+            <p>👤 <?= e($_SESSION['username']) ?></p>
         </div>
         
         <a href="index.php">🏠 Ana Sayfa</a>
@@ -155,23 +163,28 @@ if (isset($_GET['q']) && !empty(trim($_GET['q']))) {
         <a href="movies.php">🎬 Filmler</a>
         <a href="search.php">🔍 Arama</a>
         <a href="favorites.php">⭐ Listem</a>
-        <a href="index.php?logout=1" style="color:#e50914; font-weight:bold;">Çıkış Yap</a>
+        <form method="post" action="index.php">
+            <input type="hidden" name="csrf_token" value="<?= e(csrfToken()) ?>">
+            <button type="submit" name="logout" class="logout-btn" style="color:#e50914; font-weight:bold; background:none; border:0; font-size:18px; padding:15px 10px; text-align:left; cursor:pointer;">Çıkış Yap</button>
+        </form>
     </div>
 </header>
 
 <div class="search-container">
     <div class="search-box">
         <form action="search.php" method="GET">
-            <input type="text" name="q" placeholder="Film, dizi veya oyuncu ara..." value="<?= htmlspecialchars($query) ?>" autocomplete="off">
+            <input type="text" name="q" placeholder="Film, dizi veya oyuncu ara..." value="<?= e($query) ?>" autocomplete="off">
             <button type="submit" class="search-btn">🔍</button>
         </form>
     </div>
 </div>
 
 <div class="container">
-    <h2 style="color:#aaa; font-weight:normal; margin-bottom:20px;"><?= $title ?></h2>
+    <h2 style="color:#aaa; font-weight:normal; margin-bottom:20px;"><?= e($title) ?></h2>
     
-    <?php if(empty($results)): ?>
+    <?php if($apiError): ?>
+        <p style="color:#aaa; font-size:18px;">Arama şu anda kullanılamıyor. Lütfen daha sonra tekrar deneyin.</p>
+    <?php elseif(empty($results)): ?>
         <p style="color:#666; font-size:18px;">Sonuç bulunamadı.</p>
     <?php else: ?>
         <div class="grid">
@@ -179,14 +192,15 @@ if (isset($_GET['q']) && !empty(trim($_GET['q']))) {
                 if (isset($item['media_type']) && $item['media_type'] == 'person') continue;
                 if (empty($item['poster_path'])) continue;
 
-                $name = $item['title'] ?? $item['name'];
+                $name = $item['title'] ?? $item['name'] ?? '';
                 $img = BASE_IMG . $item['poster_path'];
                 $type = $item['media_type'] ?? (isset($item['title']) ? 'movie' : 'tv');
+                if (!in_array($type, ['movie', 'tv'], true) || empty($item['id'])) continue;
             ?>
-                <a href="detail.php?type=<?= $type ?>&id=<?= $item['id'] ?>" class="card">
-                    <img src="<?= $img ?>">
+                <a href="detail.php?type=<?= e($type) ?>&id=<?= (int)$item['id'] ?>" class="card">
+                    <img src="<?= e($img) ?>" alt="<?= e($name) ?>" loading="lazy">
                     <div class="info">
-                        <div class="card-title"><?= $name ?></div>
+                        <div class="card-title"><?= e($name) ?></div>
                     </div>
                 </a>
             <?php endforeach; ?>

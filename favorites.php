@@ -124,8 +124,11 @@ $favs = $stmt->fetchAll();
     </div>
     
     <div class="user-menu">
-        <span>👤 <?= $_SESSION['username'] ?></span>
-        <a href="index.php?logout=1" style="color:#e50914; margin-left:15px; font-weight:bold;">Çıkış</a>
+        <span>👤 <?= e($_SESSION['username']) ?></span>
+        <form method="post" action="index.php" style="display:inline; margin-left:15px;">
+            <input type="hidden" name="csrf_token" value="<?= e(csrfToken()) ?>">
+            <button type="submit" name="logout" style="color:#e50914; font-weight:bold; background:none; border:0; cursor:pointer;">Çıkış</button>
+        </form>
     </div>
 
     <div class="mobile-overlay" id="overlay" onclick="toggleMenu()"></div>
@@ -134,7 +137,7 @@ $favs = $stmt->fetchAll();
         <span class="close-btn" onclick="toggleMenu()">×</span>
         
         <div class="user-info-mobile">
-            <p>👤 <?= $_SESSION['username'] ?></p>
+            <p>👤 <?= e($_SESSION['username']) ?></p>
         </div>
         
         <a href="index.php">🏠 Ana Sayfa</a>
@@ -142,7 +145,10 @@ $favs = $stmt->fetchAll();
         <a href="movies.php">🎬 Filmler</a>
         <a href="search.php">🔍 Arama</a>
         <a href="favorites.php">⭐ Listem</a>
-        <a href="index.php?logout=1" style="color:#e50914; font-weight:bold;">Çıkış Yap</a>
+        <form method="post" action="index.php">
+            <input type="hidden" name="csrf_token" value="<?= e(csrfToken()) ?>">
+            <button type="submit" name="logout" class="logout-btn" style="color:#e50914; font-weight:bold; background:none; border:0; font-size:18px; padding:15px 10px; text-align:left; cursor:pointer;">Çıkış Yap</button>
+        </form>
     </div>
 </header>
 
@@ -154,10 +160,13 @@ $favs = $stmt->fetchAll();
     <?php else: ?>
         <div class="grid">
             <?php foreach($favs as $f):
-                $imgUrl = "https://image.tmdb.org/t/p/w500" . $f['poster_path'];
+                if (!in_array($f['type'], ['movie', 'tv'], true) || (int)$f['tmdb_id'] < 1) continue;
+                $imgUrl = !empty($f['poster_path'])
+                    ? BASE_IMG . $f['poster_path']
+                    : "https://via.placeholder.com/200x300";
             ?>
-                <a href="detail.php?type=<?= $f['type'] ?>&id=<?= $f['tmdb_id'] ?>" class="card">
-                    <img src="<?= $imgUrl ?>">
+                <a href="detail.php?type=<?= e($f['type']) ?>&id=<?= (int)$f['tmdb_id'] ?>" class="card">
+                    <img src="<?= e($imgUrl) ?>" alt="<?= e($f['title'] ?? '') ?>" loading="lazy">
                 </a>
             <?php endforeach; ?>
         </div>

@@ -2,43 +2,62 @@
 require 'db.php';
 require 'functions.php';
 
-if (!isset($_GET['id']) || !isset($_GET['type'])) {
+if (!isset($_GET['id'], $_GET['type']) || !is_string($_GET['id']) || !is_string($_GET['type'])) {
     header("Location: index.php"); exit;
 }
 
-$id = $_GET['id'];
-$type = $_GET['type']; 
+$id = filter_var($_GET['id'], FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+$type = $_GET['type'];
+if ($id === false || !in_array($type, ['movie', 'tv'], true)) {
+    header("Location: index.php"); exit;
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !verifyCsrfToken($_POST['csrf_token'] ?? null)) {
+    http_response_code(403);
+    exit('İstek doğrulanamadı.');
+}
+
 $userId = $_SESSION['user_id'] ?? 0;
 
-$details = makeApiRequest("/$type/$id");
-$videos = makeApiRequest("/$type/$id/videos");
+try {
+    $details = makeApiRequest("/$type/$id");
+    $videos = makeApiRequest("/$type/$id/videos");
 
-$trailerKey = null;
-if (!empty($videos['results'])) {
-    $trailers = array_filter($videos['results'], function($v) {
-        return $v['site'] === 'YouTube' && $v['type'] === 'Trailer';
-    });
+    $trailerKey = null;
+    if (!empty($videos['results'])) {
+        $trailers = array_filter($videos['results'], function($v) {
+            return ($v['site'] ?? '') === 'YouTube' && ($v['type'] ?? '') === 'Trailer';
+        });
 
-    usort($trailers, function($a, $b) {
-        return strtotime($a['published_at']) - strtotime($b['published_at']);
-    });
+        usort($trailers, function($a, $b) {
+            return strtotime($a['published_at'] ?? '') - strtotime($b['published_at'] ?? '');
+        });
 
-    foreach ($trailers as $t) {
-        if (stripos($t['name'], 'Official') !== false) {
-            $trailerKey = $t['key'];
-            break;
+        foreach ($trailers as $t) {
+            if (stripos($t['name'] ?? '', 'Official') !== false) {
+                $trailerKey = $t['key'] ?? null;
+                break;
+            }
+        }
+
+        if (!$trailerKey && !empty($trailers)) {
+            $firstTrailer = reset($trailers);
+            $trailerKey = $firstTrailer['key'] ?? null;
         }
     }
 
-    if (!$trailerKey && !empty($trailers)) {
-        $firstTrailer = reset($trailers); 
-        $trailerKey = $firstTrailer['key'];
-    }
+    $providers = makeApiRequest("/$type/$id/watch/providers");
+    $flatrate = $providers['results']['TR']['flatrate'] ?? [];
+    $similar = makeApiRequest("/$type/$id/similar");
+} catch (RuntimeException $e) {
+    error_log('Detail page TMDB request failed: ' . $e->getMessage());
+    http_response_code(502);
+    exit('İçerik şu anda yüklenemiyor. Lütfen daha sonra tekrar deneyin.');
 }
 
-$providers = makeApiRequest("/$type/$id/watch/providers");
-$flatrate = $providers['results']['TR']['flatrate'] ?? []; 
-$similar = makeApiRequest("/$type/$id/similar");
+if ($trailerKey !== null && !preg_match('/^[A-Za-z0-9_-]+$/', $trailerKey)) {
+    $trailerKey = null;
+}
 
 $isFav = false;
 if ($userId > 0) {
@@ -50,18 +69,21 @@ if ($userId > 0) {
         if ($isFav) {
             $pdo->prepare("DELETE FROM favorites WHERE user_id=? AND tmdb_id=? AND type=?")->execute([$userId, $id, $type]);
         } else {
-            $t = $details['title'] ?? $details['name'];
-            $p = $details['poster_path'];
-            $r = $details['vote_average'];
+            $t = $details['title'] ?? $details['name'] ?? '';
+            $p = $details['poster_path'] ?? null;
+            $r = $details['vote_average'] ?? 0;
             $pdo->prepare("INSERT INTO favorites (user_id, tmdb_id, type, title, poster_path, vote_average) VALUES (?,?,?,?,?,?)")->execute([$userId, $id, $type, $t, $p, $r]);
         }
-        header("Location: " . $_SERVER['REQUEST_URI']);
+        header("Location: detail.php?type=" . rawurlencode($type) . "&id=" . $id);
         exit;
     }
 }
 
-$bgImage = $details['backdrop_path'] ? BASE_IMG_ORIGINAL . $details['backdrop_path'] : '';
-$title = $details['title'] ?? $details['name'];
+$backdropPath = $details['backdrop_path'] ?? '';
+$bgImage = is_string($backdropPath) && preg_match('~^/[A-Za-z0-9/_-]+\.(?:jpg|jpeg|png|webp)$~i', $backdropPath)
+    ? BASE_IMG_ORIGINAL . $backdropPath
+    : '';
+$title = $details['title'] ?? $details['name'] ?? 'İçerik bulunamadı';
 ?>
 
 <!DOCTYPE html>
@@ -69,7 +91,7 @@ $title = $details['title'] ?? $details['name'];
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?= $title ?> - FLUXBOX</title>
+    <title><?= e($title) ?> - FLUXBOX</title>
     <style>
         body { background: #141414; color: white; font-family: 'Helvetica Neue', Arial; margin: 0; }
         
@@ -165,14 +187,14 @@ $title = $details['title'] ?? $details['name'];
 
 <div class="hero">
     <div class="hero-content">
-        <h1><?= $title ?></h1>
+        <h1><?= e($title) ?></h1>
         
         <div class="meta-info">
-            <span>%<?= intval($details['vote_average'] * 10) ?> Eşleşme</span>
-            <span style="color:#ddd; font-weight:normal;"><?= substr($details['release_date']??$details['first_air_date'], 0, 4) ?></span>
+            <span>%<?= (int)(($details['vote_average'] ?? 0) * 10) ?> Eşleşme</span>
+            <span style="color:#ddd; font-weight:normal;"><?= e(substr($details['release_date'] ?? $details['first_air_date'] ?? '', 0, 4)) ?></span>
         </div>
         
-        <p class="overview"><?= $details['overview'] ? $details['overview'] : "Özet bilgisi bulunmuyor." ?></p>
+        <p class="overview"><?= e($details['overview'] ?? 'Özet bilgisi bulunmuyor.') ?></p>
         
         <div class="btn-group">
             <?php if($trailerKey): ?>
@@ -181,18 +203,23 @@ $title = $details['title'] ?? $details['name'];
                 <button class="btn btn-white" disabled>Fragman Yok</button>
             <?php endif; ?>
 
-            <form method="POST" style="width:100% max-width:200px;">
-                <button type="submit" name="toggle_fav" class="btn btn-gray" style="width:100%">
-                    <?= $isFav ? '✔ Listemden Çıkar' : '+ Listeme Ekle' ?>
-                </button>
-            </form>
+            <?php if ($userId > 0): ?>
+                <form method="POST" style="width:100% max-width:200px;">
+                    <input type="hidden" name="csrf_token" value="<?= e(csrfToken()) ?>">
+                    <button type="submit" name="toggle_fav" class="btn btn-gray" style="width:100%">
+                        <?= $isFav ? '✔ Listemden Çıkar' : '+ Listeme Ekle' ?>
+                    </button>
+                </form>
+            <?php else: ?>
+                <a href="index.php" class="btn btn-gray">Listene eklemek için giriş yap</a>
+            <?php endif; ?>
         </div>
         
         <?php if(!empty($flatrate)): ?>
             <div style="margin-top: 20px; display:flex; align-items:center; flex-wrap:wrap; gap:5px;">
                 <span style="margin-right:5px; color:#ccc; font-size:14px;">Hemen İzle:</span>
                 <?php foreach($flatrate as $platform): ?>
-                    <img src="<?= BASE_IMG . $platform['logo_path'] ?>" style="width:35px; border-radius:5px;" title="<?= $platform['provider_name'] ?>">
+                    <img src="<?= e(BASE_IMG . ($platform['logo_path'] ?? '')) ?>" style="width:35px; border-radius:5px;" title="<?= e($platform['provider_name'] ?? '') ?>" alt="<?= e($platform['provider_name'] ?? '') ?>">
                 <?php endforeach; ?>
             </div>
         <?php endif; ?>
@@ -203,7 +230,7 @@ $title = $details['title'] ?? $details['name'];
     <div id="trailer" style="text-align:center; padding:50px; background:#141414;">
         <h3 style="margin-bottom:20px; color:#aaa;">Resmi Fragman</h3>
         <div class="video-wrapper">
-            <iframe src="https://www.youtube.com/embed/<?= $trailerKey ?>?rel=0&modestbranding=1" allowfullscreen></iframe>
+            <iframe src="https://www.youtube.com/embed/<?= e($trailerKey) ?>?rel=0&modestbranding=1" title="Resmi fragman" allowfullscreen></iframe>
         </div>
     </div>
 <?php endif; ?>
@@ -213,12 +240,13 @@ $title = $details['title'] ?? $details['name'];
         <h3>Benzerleri</h3>
         <div class="scroll-container">
             <?php foreach($similar['results'] as $sim): 
-                if(!$sim['poster_path']) continue; 
+                if(empty($sim['poster_path'])) continue;
                 $simImg = BASE_IMG . $sim['poster_path'];
                 $simType = isset($sim['title']) ? 'movie' : 'tv';
+                $simTitle = $sim['title'] ?? $sim['name'] ?? '';
             ?>
-                <a href="detail.php?type=<?= $simType ?>&id=<?= $sim['id'] ?>" class="card">
-                    <img src="<?= $simImg ?>">
+                <a href="detail.php?type=<?= e($simType) ?>&id=<?= (int)$sim['id'] ?>" class="card">
+                    <img src="<?= e($simImg) ?>" alt="<?= e($simTitle) ?>" loading="lazy">
                 </a>
             <?php endforeach; ?>
         </div>

@@ -7,9 +7,16 @@ if (!isset($_SESSION['user_id'])) {
 }
 
 $lists = [];
-$lists['Popüler Diziler'] = makeApiRequest('/tv/popular')['results'];
-$lists['En Çok Oy Alan Diziler'] = makeApiRequest('/tv/top_rated')['results'];
-$lists['Bugün Yayınlananlar'] = makeApiRequest('/tv/airing_today')['results'];
+try {
+    $lists['Popüler Diziler'] = makeApiRequest('/tv/popular')['results'] ?? [];
+    $lists['En Çok Oy Alan Diziler'] = makeApiRequest('/tv/top_rated')['results'] ?? [];
+    $lists['Bugün Yayınlananlar'] = makeApiRequest('/tv/airing_today')['results'] ?? [];
+    $apiError = false;
+} catch (RuntimeException $e) {
+    error_log('Series page TMDB request failed: ' . $e->getMessage());
+    $apiError = true;
+    $lists = [];
+}
 ?>
 
 <!DOCTYPE html>
@@ -114,8 +121,11 @@ $lists['Bugün Yayınlananlar'] = makeApiRequest('/tv/airing_today')['results'];
     
     <div class="user-menu">
         <?php if(isset($_SESSION['user_id'])): ?>
-            <span>👤 <?= $_SESSION['username'] ?></span>
-            <a href="index.php?logout=1" style="color:#e50914; margin-left:15px; font-weight:bold;">Çıkış</a>
+            <span>👤 <?= e($_SESSION['username']) ?></span>
+            <form method="post" action="index.php" style="display:inline; margin-left:15px;">
+                <input type="hidden" name="csrf_token" value="<?= e(csrfToken()) ?>">
+                <button type="submit" name="logout" style="color:#e50914; font-weight:bold; background:none; border:0; cursor:pointer;">Çıkış</button>
+            </form>
         <?php endif; ?>
     </div>
 
@@ -126,7 +136,7 @@ $lists['Bugün Yayınlananlar'] = makeApiRequest('/tv/airing_today')['results'];
         
         <?php if(isset($_SESSION['user_id'])): ?>
             <div class="user-info-mobile">
-                <p>👤 <?= $_SESSION['username'] ?></p>
+                <p>👤 <?= e($_SESSION['username']) ?></p>
             </div>
             
             <a href="index.php">🏠 Ana Sayfa</a>
@@ -134,21 +144,30 @@ $lists['Bugün Yayınlananlar'] = makeApiRequest('/tv/airing_today')['results'];
             <a href="movies.php">🎬 Filmler</a>
             <a href="search.php">🔍 Arama</a>
             <a href="favorites.php">⭐ Listem</a>
-            <a href="index.php?logout=1" style="color:#e50914; font-weight:bold;">Çıkış Yap</a>
+            <form method="post" action="index.php">
+                <input type="hidden" name="csrf_token" value="<?= e(csrfToken()) ?>">
+                <button type="submit" name="logout" class="logout-btn" style="color:#e50914; font-weight:bold; background:none; border:0; font-size:18px; padding:15px 10px; text-align:left; cursor:pointer;">Çıkış Yap</button>
+            </form>
         <?php endif; ?>
     </div>
 </header>
 
 <h1 style="margin:20px 40px;">Diziler</h1>
 
+<?php if($apiError): ?>
+    <p style="margin:20px 40px; color:#aaa;">Diziler şu anda yüklenemiyor. Lütfen daha sonra tekrar deneyin.</p>
+<?php endif; ?>
+
 <?php foreach($lists as $title => $items): ?>
-    <div class="category-title"><?= $title ?></div>
+    <div class="category-title"><?= e($title) ?></div>
     <div class="scroll-container">
         <?php foreach($items as $item): 
-            $img = $item['poster_path'] ? BASE_IMG . $item['poster_path'] : "https://via.placeholder.com/200x300";
+            if (empty($item['id'])) continue;
+            $name = $item['name'] ?? '';
+            $img = !empty($item['poster_path']) ? BASE_IMG . $item['poster_path'] : "https://via.placeholder.com/200x300";
         ?>
-            <a href="detail.php?type=tv&id=<?= $item['id'] ?>" class="card">
-                <img src="<?= $img ?>">
+            <a href="detail.php?type=tv&id=<?= (int)$item['id'] ?>" class="card">
+                <img src="<?= e($img) ?>" alt="<?= e($name) ?>" loading="lazy">
             </a>
         <?php endforeach; ?>
     </div>

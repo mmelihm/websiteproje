@@ -1,31 +1,68 @@
 <?php
-define('API_KEY', '21dd6b23c6f781e451e169a24375bc18'); 
-define('LANG', 'en-US'); 
+define('LANG', 'en-US');
 define('BASE_IMG', 'https://image.tmdb.org/t/p/w500');
 define('BASE_IMG_ORIGINAL', 'https://image.tmdb.org/t/p/original');
 
-function makeApiRequest($endpoint, $params = []) {
-    $url = "https://api.themoviedb.org/3" . $endpoint . "?api_key=" . API_KEY . "&language=" . LANG;
-    
-    if (!empty($params)) {
-        foreach ($params as $key => $value) {
-            $url .= "&" . $key . "=" . urlencode($value);
-        }
+function e($value): string {
+    return htmlspecialchars((string)$value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+function csrfToken(): string {
+    if (empty($_SESSION['csrf_token'])) {
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
     }
-    
+
+    return $_SESSION['csrf_token'];
+}
+
+function verifyCsrfToken($token): bool {
+    return is_string($token)
+        && isset($_SESSION['csrf_token'])
+        && hash_equals($_SESSION['csrf_token'], $token);
+}
+
+function makeApiRequest(string $endpoint, array $params = []): array {
+    $apiKey = getenv('TMDB_API_KEY');
+    if (!$apiKey) {
+        throw new RuntimeException('TMDB_API_KEY is not configured.');
+    }
+
+    $url = 'https://api.themoviedb.org/3' . $endpoint . '?' . http_build_query(
+        ['api_key' => $apiKey, 'language' => LANG] + $params
+    );
+
     $ch = curl_init();
-    curl_setopt($ch, CURLOPT_URL, $url);
-    curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
-    curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-    
-    $response = curl_exec($ch);
-    
-    if(curl_errno($ch)){
-        return [];
+    if ($ch === false) {
+        throw new RuntimeException('Could not initialize the TMDB request.');
     }
-    
+
+    curl_setopt_array($ch, [
+        CURLOPT_URL => $url,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_SSL_VERIFYPEER => true,
+        CURLOPT_SSL_VERIFYHOST => 2,
+        CURLOPT_CONNECTTIMEOUT => 5,
+        CURLOPT_TIMEOUT => 15,
+    ]);
+
+    $response = curl_exec($ch);
+    $status = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    $error = curl_error($ch);
     curl_close($ch);
-    
-    return json_decode($response, true);
+
+    if ($response === false) {
+        throw new RuntimeException('TMDB request failed: ' . $error);
+    }
+
+    if ($status < 200 || $status >= 300) {
+        throw new RuntimeException('TMDB returned HTTP ' . $status . '.');
+    }
+
+    $data = json_decode($response, true);
+    if (!is_array($data)) {
+        throw new RuntimeException('TMDB returned an invalid response.');
+    }
+
+    return $data;
 }
 ?>

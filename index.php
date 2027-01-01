@@ -2,44 +2,79 @@
 require 'db.php';
 require 'functions.php';
 
-if (isset($_GET['logout'])) {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && !verifyCsrfToken($_POST['csrf_token'] ?? null)) {
+    http_response_code(403);
+    exit('İstek doğrulanamadı.');
+}
+
+if (isset($_POST['logout'])) {
+    $_SESSION = [];
     session_destroy();
     header("Location: index.php");
     exit;
 }
 
 if (isset($_POST['login'])) {
-    $user = $_POST['username'];
-    $pass = $_POST['password'];
+    $userInput = $_POST['username'] ?? '';
+    $pass = $_POST['password'] ?? '';
+    $user = is_string($userInput) ? trim($userInput) : '';
+    $pass = is_string($pass) ? $pass : '';
     $stmt = $pdo->prepare("SELECT * FROM users WHERE username = ?");
     $stmt->execute([$user]);
     $u = $stmt->fetch();
     if ($u && password_verify($pass, $u['password'])) {
+        session_regenerate_id(true);
         $_SESSION['user_id'] = $u['id'];
         $_SESSION['username'] = $u['username'];
+        unset($_SESSION['csrf_token']);
+        csrfToken();
         header("Location: index.php"); exit;
     } else { $error = "Hatalı bilgi."; }
 }
 
 if (isset($_POST['register'])) {
-    $user = $_POST['username'];
-    $pass = password_hash($_POST['password'], PASSWORD_DEFAULT);
-    try {
-        $stmt = $pdo->prepare("INSERT INTO users (username, password) VALUES (?, ?)");
-        $stmt->execute([$user, $pass]);
-        $_SESSION['user_id'] = $pdo->lastInsertId();
-        $_SESSION['username'] = $user;
-        header("Location: index.php"); exit;
-    } catch (Exception $e) { $error = "Kullanıcı adı dolu."; }
+    $userInput = $_POST['username'] ?? '';
+    $password = $_POST['password'] ?? '';
+    $user = is_string($userInput) ? trim($userInput) : '';
+    $password = is_string($password) ? $password : '';
+    $usernameLength = preg_match_all('/./us', $user);
+    $passwordLength = preg_match_all('/./us', $password);
+    if ($user === '' || $usernameLength === false || $usernameLength > 50 || $passwordLength === false || $passwordLength < 8) {
+        $error = "Kullanıcı adı 1-50 karakter, şifre en az 8 karakter olmalıdır.";
+    } else {
+        $pass = password_hash($password, PASSWORD_DEFAULT);
+        try {
+            $stmt = $pdo->prepare("INSERT INTO users (username, password) VALUES (?, ?)");
+            $stmt->execute([$user, $pass]);
+            session_regenerate_id(true);
+            $_SESSION['user_id'] = $pdo->lastInsertId();
+            $_SESSION['username'] = $user;
+            unset($_SESSION['csrf_token']);
+            csrfToken();
+            header("Location: index.php"); exit;
+        } catch (PDOException $e) {
+            error_log('Account registration failed: ' . $e->getMessage());
+            $error = $e->getCode() === '23000'
+                ? "Bu kullanıcı adı zaten kullanılıyor."
+                : "Kayıt şu anda oluşturulamıyor.";
+        }
+    }
 }
 
 $lists = [];
-if (isset($_SESSION['user_id'])) {
-    $lists['Gündemdekiler'] = makeApiRequest('/trending/all/day')['results'];
-    $lists['Popüler Filmler'] = makeApiRequest('/movie/popular')['results'];
-    $lists['Popüler Diziler'] = makeApiRequest('/tv/popular')['results'];
-} else {
-    $lists['Trend Olanlar'] = makeApiRequest('/trending/all/week')['results'];
+try {
+    if (isset($_SESSION['user_id'])) {
+        $lists['Gündemdekiler'] = makeApiRequest('/trending/all/day')['results'] ?? [];
+        $lists['Popüler Filmler'] = makeApiRequest('/movie/popular')['results'] ?? [];
+        $lists['Popüler Diziler'] = makeApiRequest('/tv/popular')['results'] ?? [];
+    } else {
+        $lists['Trend Olanlar'] = makeApiRequest('/trending/all/week')['results'] ?? [];
+    }
+    $apiError = false;
+} catch (RuntimeException $e) {
+    error_log('Home page TMDB request failed: ' . $e->getMessage());
+    $apiError = true;
+    $lists = [];
 }
 ?>
 
@@ -141,7 +176,7 @@ if (isset($_SESSION['user_id'])) {
             
             .close-btn { align-self: flex-end; font-size: 30px; cursor: pointer; color: #aaa; margin-bottom: 20px; }
             .user-info-mobile { color: #e50914; font-weight: bold; font-size: 18px; margin-bottom: 20px; }
-            .logout-btn { color: #e50914 !important; font-weight: bold; margin-top: auto; border: none; }
+            .logout-btn { color: #e50914 !important; font-weight: bold; margin-top: auto; border: none; background: none; font-size: 18px; padding: 15px 10px; text-align: left; cursor: pointer; }
             
             .grid { grid-template-columns: repeat(2, 1fr); gap: 10px; padding: 10px; }
             .scroll-container { padding: 10px; }
@@ -166,13 +201,18 @@ if (isset($_SESSION['user_id'])) {
             </nav>
         <?php endif; ?>
         
-        <div class="hamburger" onclick="toggleMenu()">☰</div>
+        <?php if(isset($_SESSION['user_id'])): ?>
+            <div class="hamburger" onclick="toggleMenu()">☰</div>
+        <?php endif; ?>
     </div>
     
     <div class="user-menu">
         <?php if(isset($_SESSION['user_id'])): ?>
-            <span>👤 <?= $_SESSION['username'] ?></span>
-            <a href="index.php?logout=1" style="color:#e50914; margin-left:15px; font-weight:bold;">Çıkış</a>
+            <span>👤 <?= e($_SESSION['username']) ?></span>
+            <form method="post" style="display:inline; margin-left:15px;">
+                <input type="hidden" name="csrf_token" value="<?= e(csrfToken()) ?>">
+                <button type="submit" name="logout" style="color:#e50914; font-weight:bold; background:none; border:0; cursor:pointer;">Çıkış</button>
+            </form>
         <?php else: ?>
             <a href="index.php" style="font-weight:bold;">Giriş Yap</a>
         <?php endif; ?>
@@ -183,8 +223,9 @@ if (isset($_SESSION['user_id'])) {
     <div class="auth-overlay">
         <div class="auth-box">
             <h2>Hoş Geldiniz</h2>
-            <?php if(isset($error)) echo "<p style='color:orange'>$error</p>"; ?>
+            <?php if(isset($error)): ?><p style="color:orange"><?= e($error) ?></p><?php endif; ?>
             <form method="POST">
+                <input type="hidden" name="csrf_token" value="<?= e(csrfToken()) ?>">
                 <input type="text" name="username" placeholder="Kullanıcı Adı" required>
                 <input type="password" name="password" placeholder="Şifre" required>
                 <button type="submit" name="login" class="btn-red">Giriş Yap</button>
@@ -193,29 +234,34 @@ if (isset($_SESSION['user_id'])) {
         </div>
     </div>
 <?php else: ?>
+    <?php if($apiError): ?>
+        <p style="padding:20px 40px; color:#aaa;">İçerikler şu anda yüklenemiyor. Lütfen daha sonra tekrar deneyin.</p>
+    <?php endif; ?>
     <?php foreach($lists as $title => $items): ?>
-        <div class="category-title"><?= $title ?></div>
+        <div class="category-title"><?= e($title) ?></div>
         <div class="scroll-container">
             <?php foreach($items as $item): 
-                $name = $item['title'] ?? $item['name'];
-                $img = $item['poster_path'] ? BASE_IMG . $item['poster_path'] : "https://via.placeholder.com/200x300";
+                if (empty($item['id'])) continue;
+                $name = $item['title'] ?? $item['name'] ?? '';
+                $img = !empty($item['poster_path']) ? BASE_IMG . $item['poster_path'] : "https://via.placeholder.com/200x300";
                 $type = isset($item['title']) ? 'movie' : 'tv';
             ?>
-                <a href="detail.php?type=<?= $type ?>&id=<?= $item['id'] ?>" class="card">
-                    <img src="<?= $img ?>">
+                <a href="detail.php?type=<?= e($type) ?>&id=<?= (int)$item['id'] ?>" class="card">
+                    <img src="<?= e($img) ?>" alt="<?= e($name) ?>" loading="lazy">
                 </a>
             <?php endforeach; ?>
         </div>
     <?php endforeach; ?>
 <?php endif; ?>
 
+<?php if(isset($_SESSION['user_id'])): ?>
 <div class="mobile-overlay" id="overlay" onclick="toggleMenu()"></div>
 
     <div class="side-menu" id="sideMenu">
         <span class="close-btn" onclick="toggleMenu()">×</span>
         
         <div class="user-info-mobile">
-            <p>👤 <?= $_SESSION['username'] ?></p>
+            <p>👤 <?= e($_SESSION['username']) ?></p>
         </div>
         
         <a href="index.php">🏠 Ana Sayfa</a>
@@ -223,8 +269,12 @@ if (isset($_SESSION['user_id'])) {
         <a href="movies.php">🎬 Filmler</a>
         <a href="search.php">🔍 Arama</a>
         <a href="favorites.php">⭐ Listem</a>
-        <a href="index.php?logout=1" style="color:#e50914; font-weight:bold;">Çıkış Yap</a>
+        <form method="post">
+            <input type="hidden" name="csrf_token" value="<?= e(csrfToken()) ?>">
+            <button type="submit" name="logout" class="logout-btn">Çıkış Yap</button>
+        </form>
     </div>
+<?php endif; ?>
 
 <script>
     function toggleMenu() {
